@@ -1,0 +1,11 @@
+target/
+models/
+*.wav
+*.onnx
+*.pth
+*.exe
+*.dll
+*.zip
+*.bak
+*.old
+verify_gui.png

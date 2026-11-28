@@ -1,0 +1,5 @@
+[target.x86_64-pc-windows-gnu]
+rustflags = [
+    "-C", "link-self-contained=yes",
+    "-C", "dlltool=C:\\Users\\maria\\AppData\\Local\\w64devkit\\bin\\dlltool.exe",
+]
