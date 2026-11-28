@@ -55,6 +55,11 @@ pub struct Telemetry {
     pub cv_precision: Mutex<String>,
     pub active_model: Mutex<String>,
     pub status_text: Mutex<String>,
+    pub cuda_init_error: Mutex<Option<String>>,
+    pub audio_stream_info: Mutex<String>,
+    pub event_log: Mutex<VecDeque<String>>,
+    pub chunk_history: Mutex<VecDeque<String>>,
+    pub started_at: Instant,
     pub waveform_in: Mutex<Vec<f32>>,
     pub waveform_out: Mutex<Vec<f32>>,
 }
@@ -83,6 +88,11 @@ impl Telemetry {
             cv_precision: Mutex::new("FP16".to_string()),
             active_model: Mutex::new(String::new()),
             status_text: Mutex::new("Initializing neural engines...".to_string()),
+            cuda_init_error: Mutex::new(None),
+            audio_stream_info: Mutex::new("not started".to_string()),
+            event_log: Mutex::new(VecDeque::with_capacity(120)),
+            chunk_history: Mutex::new(VecDeque::with_capacity(80)),
+            started_at: Instant::now(),
             waveform_in: Mutex::new(vec![0.0; 128]),
             waveform_out: Mutex::new(vec![0.0; 128]),
         }
@@ -136,9 +146,30 @@ impl Telemetry {
         f32::from_bits(self.front_ms_bits.load(Ordering::Relaxed))
     }
 
+    pub fn push_event(&self, msg: impl AsRef<str>) {
+        let secs = self.started_at.elapsed().as_secs_f32();
+        if let Ok(mut logs) = self.event_log.lock() {
+            if logs.len() >= 120 {
+                logs.pop_front();
+            }
+            logs.push_back(format!("[+{secs:7.2}s] {}", msg.as_ref()));
+        }
+    }
+
+    pub fn record_chunk(&self, line: String) {
+        if let Ok(mut chunks) = self.chunk_history.lock() {
+            if chunks.len() >= 80 {
+                chunks.pop_front();
+            }
+            chunks.push_back(line);
+        }
+    }
+
     pub fn set_status(&self, msg: impl Into<String>) {
+        let text = msg.into();
+        self.push_event(&text);
         if let Ok(mut g) = self.status_text.lock() {
-            *g = msg.into();
+            *g = text;
         }
     }
 }
@@ -291,6 +322,12 @@ fn run_worker(
     if let Ok(mut ep) = telemetry.active_ep.lock() {
         *ep = neural.active_ep().to_string();
     }
+    if let Some(err) = neural.cuda_init_error() {
+        if let Ok(mut ce) = telemetry.cuda_init_error.lock() {
+            *ce = Some(err.to_string());
+        }
+        telemetry.push_event(format!("CUDA fallback reason: {err}"));
+    }
     if let Ok(mut prec) = telemetry.cv_precision.lock() {
         *prec = neural.cv_precision().to_string();
     }
@@ -419,6 +456,14 @@ fn run_worker(
                             } else {
                                 resampler_out_mon.reset();
                             }
+                            let stream_desc = format!(
+                                "in={}Hz out={}Hz mon={}Hz",
+                                s.in_sr, s.out_sr, s.mon_sr
+                            );
+                            if let Ok(mut si) = telemetry.audio_stream_info.lock() {
+                                *si = stream_desc.clone();
+                            }
+                            telemetry.push_event(format!("Audio opened ({stream_desc})"));
                             streams = Some(s);
                             telemetry.is_running.store(true, Ordering::Release);
                             telemetry.set_status("Live Processing");
@@ -894,9 +939,15 @@ fn run_worker(
         let out_rms_db = rms_dbfs(&primary_out);
         telemetry.set_out_db(out_rms_db);
         push_waveform(&telemetry.waveform_out, &primary_out);
-        telemetry
-            .underruns
-            .store(s.underruns.load(Ordering::Relaxed), Ordering::Relaxed);
+        let drops = s.underruns.load(Ordering::Relaxed);
+        telemetry.underruns.store(drops, Ordering::Relaxed);
+        let (cv_ms, f0_ms, rvc_ms, total_ms) = telemetry.timings();
+        telemetry.record_chunk(format!(
+            "mode={} gate={} in={raw_db:.1}dB out={out_rms_db:.1}dB f0={:.1}Hz cv={cv_ms:.1} f0ms={f0_ms:.1} rvc={rvc_ms:.1} tot={total_ms:.1}ms drop={drops}",
+            if force_dry { "DRY" } else { "WET" },
+            if gate_active { "open" } else { "shut" },
+            telemetry.f0_hz(),
+        ));
 
         let occ = s.out_prod.occupied_len();
         let max_occ = (out_chunk_len * 2).max(s.out_sr as usize / 4);

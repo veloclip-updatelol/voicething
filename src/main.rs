@@ -2,6 +2,7 @@
 
 mod audio;
 mod config;
+mod diag;
 mod dsp;
 mod engine;
 mod hotkeys;
@@ -40,6 +41,7 @@ fn print_help() {
            --import-model <PATH>  Convert/import an RVC v2 .pth or .onnx model into models/rvc/\n\
            --verify-model <ID>    Load model ID on CUDA and verify synthetic voice inference\n\
            --check-update         Check GitHub Releases for a newer VoiceThing Studio version\n\
+           --export-diag          Save a diagnostics report to Desktop\\VoiceThing_Diagnostics.txt\n\
            -h, --help             Print help information\n\
            -V, --version          Print version information",
         env!("CARGO_PKG_VERSION")
@@ -1382,6 +1384,7 @@ fn run_gui() -> Result<(), String> {
 }
 
 fn main() {
+    diag::install_panic_hook();
     updater::cleanup_old_exe();
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -1488,6 +1491,20 @@ fn main() {
             }
             other => {
                 println!("UPDATE_CHECK repo={repo} status={other:?}");
+            }
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "--export-diag") {
+        win_sys::attach_parent_console();
+        let cfg = AppConfig::load();
+        let models = models::discover_rvc_models().unwrap_or_default();
+        let devices = audio::enumerate_devices().unwrap_or_default();
+        match diag::export_diagnostics_to_desktop(&cfg, &models, &devices, None, false) {
+            Ok(p) => println!("DIAG_EXPORTED path={}", p.display()),
+            Err(e) => {
+                eprintln!("EXPORT-DIAG ERROR: {e}");
+                std::process::exit(1);
             }
         }
         return;

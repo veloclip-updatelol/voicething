@@ -1,5 +1,6 @@
 use crate::audio::{self, AudioDeviceList};
 use crate::config::{AppConfig, KeybindSpec, VoicePresetSlot};
+use crate::diag;
 use crate::engine::{EngineCommand, EngineController};
 use crate::hotkeys::{self, HotkeyController, KeyCaptureEvent};
 use crate::models::{self, RvcModelInfo};
@@ -11,8 +12,8 @@ use eframe::egui::{
 };
 use std::collections::HashMap;
 use std::io::Cursor;
-use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 // Classic w-okada v1.5.3.18a palette
@@ -292,6 +293,8 @@ pub struct VoiceThingApp {
     updater: UpdaterController,
     update_banner_dismissed: bool,
     manual_update_check: bool,
+    diag_feedback: Arc<Mutex<Option<(bool, String)>>>,
+    diag_busy: Arc<AtomicBool>,
     show_slot_editor: bool,
     only_user_models: bool,
     keybinds_expanded: bool,
@@ -356,6 +359,8 @@ impl VoiceThingApp {
             updater,
             update_banner_dismissed: false,
             manual_update_check: false,
+            diag_feedback: Arc::new(Mutex::new(None)),
+            diag_busy: Arc::new(AtomicBool::new(false)),
             show_slot_editor: false,
             only_user_models: false,
             keybinds_expanded: true,
@@ -620,6 +625,95 @@ impl VoiceThingApp {
                         self.update_banner_dismissed = false;
                     }
                 }
+
+                ui.add_space(6.0_f32);
+
+                // Top-right Export Diagnostic Logs Icon Button (right next to Update icon)
+                let diag_running = self.diag_busy.load(Ordering::Acquire);
+                let (diag_rect, diag_resp) =
+                    ui.allocate_exact_size(Vec2::new(30.0_f32, 30.0_f32), Sense::click());
+                let diag_hov = diag_resp.hovered();
+                let diag_bg = if diag_running {
+                    Color32::from_rgb(228, 234, 244)
+                } else if diag_hov {
+                    Color32::from_rgb(255, 240, 206)
+                } else {
+                    Color32::from_rgb(245, 242, 234)
+                };
+                let diag_stroke = if diag_hov {
+                    Color32::from_rgb(185, 130, 35)
+                } else {
+                    Color32::from_rgb(198, 182, 152)
+                };
+                let doc_col = if diag_running {
+                    TEXT_MUTED
+                } else {
+                    Color32::from_rgb(122, 78, 14)
+                };
+
+                let dp = ui.painter();
+                dp.rect_filled(diag_rect, 7.0_f32, diag_bg);
+                dp.rect_stroke(
+                    diag_rect,
+                    7.0_f32,
+                    Stroke::new(1.2_f32, diag_stroke),
+                    egui::StrokeKind::Inside,
+                );
+                // Vector log-document icon
+                let doc_rect = Rect::from_center_size(diag_rect.center(), Vec2::new(13.0_f32, 16.0_f32));
+                dp.rect_stroke(
+                    doc_rect,
+                    2.0_f32,
+                    Stroke::new(1.6_f32, doc_col),
+                    egui::StrokeKind::Inside,
+                );
+                for dy in [-3.5_f32, 0.0_f32, 3.5_f32] {
+                    let y = doc_rect.center().y + dy;
+                    dp.line_segment(
+                        [
+                            Pos2::new(doc_rect.left() + 3.0_f32, y),
+                            Pos2::new(doc_rect.right() - 3.0_f32, y),
+                        ],
+                        Stroke::new(1.5_f32, doc_col),
+                    );
+                }
+
+                if diag_resp
+                    .on_hover_text("Export diagnostic logs to Desktop (send VoiceThing_Diagnostics.txt)")
+                    .clicked()
+                    && !diag_running
+                {
+                    if !self.diag_busy.swap(true, Ordering::AcqRel) {
+                        let cfg = self.config.clone();
+                        let mods = self.models.clone();
+                        let devs = self.devices.clone();
+                        let tel = Arc::clone(&self.engine.telemetry);
+                        let fb_arc = Arc::clone(&self.diag_feedback);
+                        let busy_arc = Arc::clone(&self.diag_busy);
+                        std::thread::spawn(move || {
+                            let res = diag::export_diagnostics_to_desktop(
+                                &cfg,
+                                &mods,
+                                &devs,
+                                Some(&tel),
+                                true,
+                            );
+                            if let Ok(mut g) = fb_arc.lock() {
+                                *g = Some(match res {
+                                    Ok(path) => (
+                                        true,
+                                        format!(
+                                            "Saved {} — send this file to diagnose issues.",
+                                            path.display()
+                                        ),
+                                    ),
+                                    Err(e) => (false, format!("Failed to save logs: {e}")),
+                                });
+                            }
+                            busy_arc.store(false, Ordering::Release);
+                        });
+                    }
+                }
             });
         });
 
@@ -766,6 +860,35 @@ impl VoiceThingApp {
                     });
             }
             _ => {}
+        }
+
+        let diag_msg = self.diag_feedback.lock().ok().and_then(|g| g.clone());
+        if let Some((ok, msg)) = diag_msg {
+            ui.add_space(4.0_f32);
+            let (fill, stroke, txt_col) = if ok {
+                (
+                    Color32::from_rgb(255, 249, 232),
+                    Color32::from_rgb(196, 148, 48),
+                    Color32::from_rgb(112, 74, 12),
+                )
+            } else {
+                (PASSTHRU_ACTIVE, PASSTHRU_BORDER, PASSTHRU_BORDER)
+            };
+            Frame::NONE
+                .fill(fill)
+                .stroke(Stroke::new(1.0_f32, stroke))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::symmetric(10, 5))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&msg).size(11.5_f32).color(txt_col));
+                        if classic_small_button(ui, "×", false).clicked() {
+                            if let Ok(mut g) = self.diag_feedback.lock() {
+                                *g = None;
+                            }
+                        }
+                    });
+                });
         }
     }
 

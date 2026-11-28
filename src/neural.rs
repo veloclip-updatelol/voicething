@@ -99,6 +99,7 @@ pub struct NeuralEngine {
     active_ep: String,
     active_model_name: String,
     cv_precision: String,
+    cuda_init_error: Option<String>,
 }
 
 impl Drop for NeuralEngine {
@@ -472,81 +473,142 @@ impl NeuralEngine {
         };
 
         // Load ContentVec + initial F0 detector (SwiftF0 on CPU if available, else RMVPE) + RVC in parallel
-        let (cv_session, swift_session_opt, rmvpe_session_opt, rvc_session, use_cuda, active_ep) =
-            if let Some(sp) = swift_path {
-                let try_cuda = std::thread::scope(|s| {
-                    let h_cv = s.spawn(|| build_session(&env, cv_path, true, &cache_dir));
-                    let h_sw = s.spawn(|| build_raw_session(&env, sp, false, None, 2));
-                    let h_rvc =
-                        s.spawn(|| build_session(&env, &initial_model.onnx_path, true, &cache_dir));
-                    (h_cv.join(), h_sw.join(), h_rvc.join())
-                });
-                match (try_cuda.0, try_cuda.1, try_cuda.2) {
-                    (Ok(Ok(cv)), Ok(Ok(sw)), Ok(Ok(rvc))) => {
-                        (cv, Some(sw), None, rvc, true, "CUDA (RTX GPU)".to_string())
+        let (
+            cv_session,
+            swift_session_opt,
+            rmvpe_session_opt,
+            rvc_session,
+            use_cuda,
+            active_ep,
+            cuda_init_error,
+        ) = if let Some(sp) = swift_path {
+            let try_cuda = std::thread::scope(|s| {
+                let h_cv = s.spawn(|| build_session(&env, cv_path, true, &cache_dir));
+                let h_sw = s.spawn(|| build_raw_session(&env, sp, false, None, 2));
+                let h_rvc =
+                    s.spawn(|| build_session(&env, &initial_model.onnx_path, true, &cache_dir));
+                (h_cv.join(), h_sw.join(), h_rvc.join())
+            });
+            match try_cuda {
+                (Ok(Ok(cv)), Ok(Ok(sw)), Ok(Ok(rvc))) => (
+                    cv,
+                    Some(sw),
+                    None,
+                    rvc,
+                    true,
+                    "CUDA (RTX GPU)".to_string(),
+                    None,
+                ),
+                (r_cv, r_sw, r_rvc) => {
+                    let mut errs = Vec::new();
+                    if let Ok(Err(e)) = r_cv {
+                        errs.push(format!("CV: {e}"));
+                    } else if r_cv.is_err() {
+                        errs.push("CV CUDA thread panic".to_string());
                     }
-                    _ => {
-                        let (cv, sw, rvc) = std::thread::scope(|s| {
-                            let h_cv = s.spawn(|| build_session(&env, cv_path, false, &cache_dir));
-                            let h_sw = s.spawn(|| build_raw_session(&env, sp, false, None, 2));
-                            let h_rvc = s.spawn(|| {
-                                build_session(&env, &initial_model.onnx_path, false, &cache_dir)
-                            });
-                            (
-                                h_cv.join().unwrap_or_else(|_| Err("CV thread panic".to_string())),
-                                h_sw.join().unwrap_or_else(|_| Err("SwiftF0 thread panic".to_string())),
-                                h_rvc.join().unwrap_or_else(|_| Err("RVC thread panic".to_string())),
-                            )
+                    if let Ok(Err(e)) = r_sw {
+                        errs.push(format!("SwiftF0: {e}"));
+                    } else if r_sw.is_err() {
+                        errs.push("SwiftF0 thread panic".to_string());
+                    }
+                    if let Ok(Err(e)) = r_rvc {
+                        errs.push(format!("RVC: {e}"));
+                    } else if r_rvc.is_err() {
+                        errs.push("RVC CUDA thread panic".to_string());
+                    }
+                    let err_summary = if errs.is_empty() {
+                        Some("Unknown CUDA initialization error".to_string())
+                    } else {
+                        Some(errs.join(" | "))
+                    };
+                    let (cv, sw, rvc) = std::thread::scope(|s| {
+                        let h_cv = s.spawn(|| build_session(&env, cv_path, false, &cache_dir));
+                        let h_sw = s.spawn(|| build_raw_session(&env, sp, false, None, 2));
+                        let h_rvc = s.spawn(|| {
+                            build_session(&env, &initial_model.onnx_path, false, &cache_dir)
                         });
                         (
-                            cv?,
-                            Some(sw?),
-                            None,
-                            rvc?,
-                            false,
-                            "CPU (Fallback)".to_string(),
+                            h_cv.join().unwrap_or_else(|_| Err("CV thread panic".to_string())),
+                            h_sw.join().unwrap_or_else(|_| Err("SwiftF0 thread panic".to_string())),
+                            h_rvc.join().unwrap_or_else(|_| Err("RVC thread panic".to_string())),
                         )
-                    }
+                    });
+                    (
+                        cv?,
+                        Some(sw?),
+                        None,
+                        rvc?,
+                        false,
+                        "CPU (Fallback)".to_string(),
+                        err_summary,
+                    )
                 }
-            } else {
-                let try_cuda = std::thread::scope(|s| {
-                    let h_cv = s.spawn(|| build_session(&env, cv_path, true, &cache_dir));
-                    let h_rm =
-                        s.spawn(|| build_session(&env, &core_models.rmvpe, true, &cache_dir));
-                    let h_rvc =
-                        s.spawn(|| build_session(&env, &initial_model.onnx_path, true, &cache_dir));
-                    (h_cv.join(), h_rm.join(), h_rvc.join())
-                });
-                match (try_cuda.0, try_cuda.1, try_cuda.2) {
-                    (Ok(Ok(cv)), Ok(Ok(rm)), Ok(Ok(rvc))) => {
-                        (cv, None, Some(rm), rvc, true, "CUDA (RTX GPU)".to_string())
+            }
+        } else {
+            let try_cuda = std::thread::scope(|s| {
+                let h_cv = s.spawn(|| build_session(&env, cv_path, true, &cache_dir));
+                let h_rm = s.spawn(|| build_session(&env, &core_models.rmvpe, true, &cache_dir));
+                let h_rvc =
+                    s.spawn(|| build_session(&env, &initial_model.onnx_path, true, &cache_dir));
+                (h_cv.join(), h_rm.join(), h_rvc.join())
+            });
+            match try_cuda {
+                (Ok(Ok(cv)), Ok(Ok(rm)), Ok(Ok(rvc))) => (
+                    cv,
+                    None,
+                    Some(rm),
+                    rvc,
+                    true,
+                    "CUDA (RTX GPU)".to_string(),
+                    None,
+                ),
+                (r_cv, r_rm, r_rvc) => {
+                    let mut errs = Vec::new();
+                    if let Ok(Err(e)) = r_cv {
+                        errs.push(format!("CV: {e}"));
+                    } else if r_cv.is_err() {
+                        errs.push("CV CUDA thread panic".to_string());
                     }
-                    _ => {
-                        let (cv, rm, rvc) = std::thread::scope(|s| {
-                            let h_cv = s.spawn(|| build_session(&env, cv_path, false, &cache_dir));
-                            let h_rm = s.spawn(|| {
-                                build_session(&env, &core_models.rmvpe, false, &cache_dir)
-                            });
-                            let h_rvc = s.spawn(|| {
-                                build_session(&env, &initial_model.onnx_path, false, &cache_dir)
-                            });
-                            (
-                                h_cv.join().unwrap_or_else(|_| Err("CV thread panic".to_string())),
-                                h_rm.join().unwrap_or_else(|_| Err("RMVPE thread panic".to_string())),
-                                h_rvc.join().unwrap_or_else(|_| Err("RVC thread panic".to_string())),
-                            )
+                    if let Ok(Err(e)) = r_rm {
+                        errs.push(format!("RMVPE: {e}"));
+                    } else if r_rm.is_err() {
+                        errs.push("RMVPE CUDA thread panic".to_string());
+                    }
+                    if let Ok(Err(e)) = r_rvc {
+                        errs.push(format!("RVC: {e}"));
+                    } else if r_rvc.is_err() {
+                        errs.push("RVC CUDA thread panic".to_string());
+                    }
+                    let err_summary = if errs.is_empty() {
+                        Some("Unknown CUDA initialization error".to_string())
+                    } else {
+                        Some(errs.join(" | "))
+                    };
+                    let (cv, rm, rvc) = std::thread::scope(|s| {
+                        let h_cv = s.spawn(|| build_session(&env, cv_path, false, &cache_dir));
+                        let h_rm =
+                            s.spawn(|| build_session(&env, &core_models.rmvpe, false, &cache_dir));
+                        let h_rvc = s.spawn(|| {
+                            build_session(&env, &initial_model.onnx_path, false, &cache_dir)
                         });
                         (
-                            cv?,
-                            None,
-                            Some(rm?),
-                            rvc?,
-                            false,
-                            "CPU (Fallback)".to_string(),
+                            h_cv.join().unwrap_or_else(|_| Err("CV thread panic".to_string())),
+                            h_rm.join().unwrap_or_else(|_| Err("RMVPE thread panic".to_string())),
+                            h_rvc.join().unwrap_or_else(|_| Err("RVC thread panic".to_string())),
                         )
-                    }
+                    });
+                    (
+                        cv?,
+                        None,
+                        Some(rm?),
+                        rvc?,
+                        false,
+                        "CPU (Fallback)".to_string(),
+                        err_summary,
+                    )
                 }
-            };
+            }
+        };
 
         let (cv_tx, cv_res_rx, cv_handle, cv_precision) = spawn_cv_worker(cv_session);
         let (rm_tx, rm_res_rx, rm_handle) = if let Some(rm) = rmvpe_session_opt {
@@ -594,11 +656,16 @@ impl NeuralEngine {
             active_ep,
             active_model_name: initial_model.name.clone(),
             cv_precision,
+            cuda_init_error,
         })
     }
 
     pub fn active_ep(&self) -> &str {
         &self.active_ep
+    }
+
+    pub fn cuda_init_error(&self) -> Option<&str> {
+        self.cuda_init_error.as_deref()
     }
 
     pub fn active_model_name(&self) -> &str {
