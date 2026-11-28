@@ -1,6 +1,6 @@
 [package]
 name = "voicething-studio"
-version = "5.1.0"
+version = "5.1.1"
 edition = "2021"
 description = "Studio-quality low-latency pure-Rust neural voice changer (Decoupled Ultra-Context Studio HQ + VTSP v5 + FP16 + RMVPE/SwiftF0)"
 
