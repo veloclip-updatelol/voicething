@@ -41,6 +41,14 @@ const BTN_BORDER_LIGHT: Color32 = Color32::from_rgb(153, 153, 153); // #999
 const HUD_BG: Color32 = Color32::from_rgba_premultiplied(70, 70, 70, 185);
 const VCTYPE_HUD: Color32 = Color32::from_rgb(228, 154, 154);
 
+// Clean surface & card tokens matching design-preview
+const CARD_BG: Color32 = Color32::from_rgb(248, 250, 253);
+const CARD_BORDER: Color32 = Color32::from_rgb(212, 220, 232);
+const PILL_BLUE_BG: Color32 = Color32::from_rgb(237, 243, 251);
+const PILL_BLUE_BORDER: Color32 = Color32::from_rgb(205, 220, 240);
+const CHIP_BORDER: Color32 = Color32::from_rgb(203, 213, 225);
+const DIVIDER_SOFT: Color32 = Color32::from_rgba_premultiplied(3, 5, 9, 30);
+
 const HUMAN_PNG: &[u8] = include_bytes!("../assets/human.png");
 const NOIMAGE_PNG: &[u8] = include_bytes!("../assets/noimage.png");
 
@@ -248,9 +256,9 @@ fn classic_small_button(ui: &mut egui::Ui, label: &str, active: bool) -> egui::R
     let fill = if active { CFG_BTN_ACTIVE } else { CFG_BTN_BG };
     let btn = egui::Button::new(RichText::new(label).color(Color32::WHITE).size(12.0).strong())
         .fill(fill)
-        .stroke(Stroke::new(1.5_f32, BTN_BORDER_LIGHT))
-        .corner_radius(CornerRadius::same(5))
-        .min_size(Vec2::new(42.0_f32, 22.0_f32));
+        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 64)))
+        .corner_radius(CornerRadius::same(4))
+        .min_size(Vec2::new(42.0_f32, 24.0_f32));
     ui.add(btn)
 }
 
@@ -297,6 +305,7 @@ pub struct VoiceThingApp {
     diag_busy: Arc<AtomicBool>,
     show_slot_editor: bool,
     only_user_models: bool,
+    advanced_expanded: bool,
     keybinds_expanded: bool,
     config_expanded: bool,
     fine_dsp_expanded: bool,
@@ -363,6 +372,7 @@ impl VoiceThingApp {
             diag_busy: Arc::new(AtomicBool::new(false)),
             show_slot_editor: false,
             only_user_models: false,
+            advanced_expanded: false,
             keybinds_expanded: true,
             config_expanded: true,
             fine_dsp_expanded: false,
@@ -436,33 +446,34 @@ impl VoiceThingApp {
             .map(|g| g.clone())
             .unwrap_or_default();
         let is_running = self.engine.telemetry.is_running.load(Ordering::Relaxed);
+        let is_ready = self.engine.telemetry.is_ready.load(Ordering::Relaxed);
         let update_status = self.updater.status();
 
         ui.horizontal(|ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new("Voice Changer")
-                        .size(32.0_f32)
+                        .size(30.0_f32)
                         .strong()
                         .color(TEXT_DARK),
                 );
                 ui.add_space(10.0_f32);
 
-                // Classic yellow-underlined title pill ("linear-gradient(transparent 60%, yellow 30%)")
+                // Classic yellow-underlined title pill ("linear-gradient(transparent 60%, yellow 60%)")
                 let label_str = format!("VoiceThing v{} · Studio", env!("CARGO_PKG_VERSION"));
                 let galley = ui.painter().layout_no_wrap(
                     label_str.clone(),
                     egui::FontId::proportional(16.0_f32),
                     TEXT_DARK,
                 );
-                let desired = Vec2::new(galley.size().x + 8.0_f32, 28.0_f32);
+                let desired = Vec2::new(galley.size().x + 10.0_f32, 26.0_f32);
                 let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
-                let y_split = rect.top() + rect.height() * 0.58_f32;
+                let y_split = rect.top() + rect.height() * 0.60_f32;
                 let hl_rect =
                     Rect::from_min_max(Pos2::new(rect.left(), y_split), rect.right_bottom());
                 ui.painter().rect_filled(hl_rect, 1.0_f32, HIGHLIGHT_YELLOW);
                 ui.painter().text(
-                    Pos2::new(rect.left() + 4.0_f32, rect.center().y),
+                    Pos2::new(rect.left() + 5.0_f32, rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     label_str,
                     egui::FontId::proportional(16.0_f32),
@@ -475,6 +486,13 @@ impl VoiceThingApp {
                         .color(TEXT_MUTED),
                 );
                 ui.add_space(6.0_f32);
+                let header_status = if !is_ready {
+                    status_text.clone()
+                } else if is_running {
+                    format!("Running · {ep_name}")
+                } else {
+                    format!("Ready · {ep_name}")
+                };
                 let status_col = if is_running {
                     Color32::from_rgb(20, 128, 60)
                 } else {
@@ -487,7 +505,7 @@ impl VoiceThingApp {
                     .inner_margin(Margin::symmetric(8, 2))
                     .show(ui, |ui| {
                         ui.label(
-                            RichText::new(&status_text)
+                            RichText::new(&header_status)
                                 .size(11.5_f32)
                                 .strong()
                                 .color(status_col),
@@ -717,10 +735,10 @@ impl VoiceThingApp {
             });
         });
 
-        ui.add_space(3.0_f32);
-        let div_rect = ui.allocate_space(Vec2::new(ui.available_width(), 2.0_f32)).1;
-        ui.painter()
-            .rect_filled(div_rect, 0.0_f32, Color32::from_rgba_unmultiplied(31, 42, 36, 26));
+        ui.add_space(5.0_f32);
+        let div_rect = ui.allocate_space(Vec2::new(ui.available_width(), 1.0_f32)).1;
+        ui.painter().rect_filled(div_rect, 0.0_f32, DIVIDER_SOFT);
+        ui.add_space(2.0_f32);
     }
 
     fn draw_update_banner(&mut self, ui: &mut egui::Ui) {
@@ -787,7 +805,7 @@ impl VoiceThingApp {
                         });
                     });
             }
-            UpdateStatus::UpToDate(tag)
+            UpdateStatus::UpToDate { latest_tag: tag, .. }
                 if self.manual_update_check && !self.update_banner_dismissed =>
             {
                 ui.add_space(4.0_f32);
@@ -812,7 +830,7 @@ impl VoiceThingApp {
                         });
                     });
             }
-            UpdateStatus::NoReleases
+            UpdateStatus::NoReleases { .. }
                 if self.manual_update_check && !self.update_banner_dismissed =>
             {
                 ui.add_space(4.0_f32);
@@ -1309,143 +1327,159 @@ impl VoiceThingApp {
                 draw_compact_scope(ui, 196.0_f32, &wave_in, &wave_out, in_db, out_db, gate_open);
             });
 
-            ui.add_space(18.0_f32);
+            ui.add_space(20.0_f32);
 
-            // Right: Clean simplified classic parameter rows
+            // Right: Redesigned Hero Bar + MODE/TUNE Cards + Collapsible Advanced Drawer
             let mut changed = false;
             ui.vertical(|ui| {
                 ui.set_width(ui.available_width());
 
-                // Row 1: start / stop / pass thru buttons
+                // Hero Bar: Voice Name + Transport Controls
                 ui.horizontal(|ui| {
-                    ui.add_space(86.0_f32);
-                    let start_fill = if !is_ready {
-                        BTN_DISABLED_GREY
-                    } else if is_running {
-                        BTN_ACTIVE_GREEN
-                    } else {
-                        BTN_STANDBY
-                    };
-                    let start_txt_col = if is_ready {
-                        TEXT_DARK
-                    } else {
-                        Color32::GRAY
-                    };
-                    let start_btn = egui::Button::new(
-                        RichText::new(if is_ready { "start" } else { "loading..." })
-                            .color(start_txt_col)
-                            .strong()
-                            .size(13.0_f32),
-                    )
-                    .fill(start_fill)
-                    .stroke(Stroke::new(1.0_f32, TEXT_DARK))
-                    .corner_radius(CornerRadius::same(2))
-                    .min_size(Vec2::new(82.0_f32, 26.0_f32));
-                    if ui.add_enabled(is_ready && !is_running, start_btn).clicked() {
-                        self.engine.send(EngineCommand::Start);
-                    }
-
-                    let stop_fill = if is_running {
-                        BTN_STANDBY
-                    } else {
-                        BTN_DISABLED_GREY
-                    };
-                    let stop_btn = egui::Button::new(
-                        RichText::new("stop")
-                            .color(if is_running { TEXT_DARK } else { Color32::GRAY })
-                            .strong()
-                            .size(13.0_f32),
-                    )
-                    .fill(stop_fill)
-                    .stroke(Stroke::new(1.0_f32, TEXT_DARK))
-                    .corner_radius(CornerRadius::same(2))
-                    .min_size(Vec2::new(82.0_f32, 26.0_f32));
-                    if ui.add_enabled(is_running, stop_btn).clicked() {
-                        self.engine.send(EngineCommand::Stop);
-                    }
-
-                    let pass_fill = if self.config.pass_through {
-                        PASSTHRU_ACTIVE
-                    } else {
-                        BTN_STANDBY
-                    };
-                    let pass_stroke = if self.config.pass_through {
-                        Stroke::new(1.0_f32, PASSTHRU_BORDER)
-                    } else {
-                        Stroke::new(1.0_f32, BTN_BORDER_LIGHT)
-                    };
-                    let pass_btn = egui::Button::new(
-                        RichText::new("pass thru")
-                            .color(TEXT_DARK)
-                            .strong()
-                            .size(12.0_f32),
-                    )
-                    .fill(pass_fill)
-                    .stroke(pass_stroke)
-                    .corner_radius(CornerRadius::same(15))
-                    .min_size(Vec2::new(88.0_f32, 26.0_f32));
-                    if ui.add(pass_btn).clicked() {
-                        self.config.pass_through = !self.config.pass_through;
-                        changed = true;
-                    }
-                });
-
-                ui.add_space(8.0_f32);
-
-                char_row(ui, "Name", |ui| {
-                    let m_name = current_model
-                        .as_ref()
-                        .map(|m| m.name.as_str())
-                        .unwrap_or("--");
-                    let m_sr = current_model
-                        .as_ref()
-                        .map(|m| m.sample_rate)
-                        .unwrap_or(48000);
-                    ui.label(
-                        RichText::new(format!("{m_name}  ({m_sr} Hz)"))
-                            .strong()
-                            .size(14.5_f32)
-                            .color(COMPANY_NAVY),
-                    );
-                    if self.config.pass_through {
-                        ui.add_space(6.0_f32);
-                        Frame::NONE
-                            .fill(PASSTHRU_ACTIVE)
-                            .stroke(Stroke::new(1.0_f32, PASSTHRU_BORDER))
-                            .corner_radius(CornerRadius::same(4))
-                            .inner_margin(Margin::symmetric(6, 2))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new("NORMAL MIC (Pass-Thru)")
-                                        .strong()
-                                        .size(11.0_f32)
-                                        .color(PASSTHRU_BORDER),
-                                );
-                            });
-                    }
-                });
-
-                ui.add_space(5.0_f32);
-
-                char_row(ui, "MODE", |ui| {
                     ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Speed").size(11.5_f32).color(TEXT_DARK));
-                            let mut q_pct = (self.config.quality_balance * 100.0).round() as i32;
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut q_pct, 0..=100)
-                                        .show_value(true)
-                                        .suffix("%"),
-                                )
-                                .changed()
-                            {
-                                self.config.apply_quality_balance(q_pct as f32 / 100.0);
-                                changed = true;
+                        ui.label(
+                            RichText::new("NAME")
+                                .size(10.0_f32)
+                                .strong()
+                                .color(TEXT_MUTED),
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            let m_name = current_model
+                                .as_ref()
+                                .map(|m| m.name.as_str())
+                                .unwrap_or("--");
+                            let m_sr = current_model
+                                .as_ref()
+                                .map(|m| m.sample_rate)
+                                .unwrap_or(48000);
+                            ui.label(
+                                RichText::new(m_name)
+                                    .strong()
+                                    .size(19.0_f32)
+                                    .color(COMPANY_NAVY),
+                            );
+                            Frame::NONE
+                                .fill(Color32::from_rgb(237, 243, 251))
+                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(205, 220, 240)))
+                                .corner_radius(CornerRadius::same(10))
+                                .inner_margin(Margin::symmetric(8, 2))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new(format!("{m_sr} Hz"))
+                                            .monospace()
+                                            .strong()
+                                            .size(11.0_f32)
+                                            .color(COMPANY_BLUE),
+                                    );
+                                });
+                            if self.config.pass_through {
+                                Frame::NONE
+                                    .fill(PASSTHRU_ACTIVE)
+                                    .stroke(Stroke::new(1.0_f32, PASSTHRU_BORDER))
+                                    .corner_radius(CornerRadius::same(4))
+                                    .inner_margin(Margin::symmetric(6, 2))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new("NORMAL MIC (Pass-Thru)")
+                                                .strong()
+                                                .size(11.0_f32)
+                                                .color(PASSTHRU_BORDER),
+                                        );
+                                    });
                             }
-                            ui.label(RichText::new("Quality").size(11.5_f32).color(TEXT_DARK));
                         });
+                    });
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let pass_fill = if self.config.pass_through {
+                            PASSTHRU_ACTIVE
+                        } else {
+                            BTN_STANDBY
+                        };
+                        let pass_stroke = if self.config.pass_through {
+                            Stroke::new(1.0_f32, PASSTHRU_BORDER)
+                        } else {
+                            Stroke::new(1.0_f32, BTN_BORDER_LIGHT)
+                        };
+                        let pass_btn = egui::Button::new(
+                            RichText::new("pass thru")
+                                .color(TEXT_DARK)
+                                .strong()
+                                .size(12.0_f32),
+                        )
+                        .fill(pass_fill)
+                        .stroke(pass_stroke)
+                        .corner_radius(CornerRadius::same(15))
+                        .min_size(Vec2::new(90.0_f32, 28.0_f32));
+                        if ui.add(pass_btn).clicked() {
+                            self.config.pass_through = !self.config.pass_through;
+                            changed = true;
+                        }
+
+                        let stop_fill = if is_running {
+                            BTN_STANDBY
+                        } else {
+                            BTN_DISABLED_GREY
+                        };
+                        let stop_btn = egui::Button::new(
+                            RichText::new("stop")
+                                .color(if is_running { TEXT_DARK } else { Color32::GRAY })
+                                .strong()
+                                .size(13.0_f32),
+                        )
+                        .fill(stop_fill)
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(51, 51, 51, 140)))
+                        .corner_radius(CornerRadius::same(4))
+                        .min_size(Vec2::new(84.0_f32, 28.0_f32));
+                        if ui.add_enabled(is_running, stop_btn).clicked() {
+                            self.engine.send(EngineCommand::Stop);
+                        }
+
+                        let start_fill = if !is_ready {
+                            BTN_DISABLED_GREY
+                        } else if is_running {
+                            BTN_ACTIVE_GREEN
+                        } else {
+                            BTN_STANDBY
+                        };
+                        let start_txt_col = if is_ready { TEXT_DARK } else { Color32::GRAY };
+                        let start_btn = egui::Button::new(
+                            RichText::new(if is_ready { "start" } else { "loading..." })
+                                .color(start_txt_col)
+                                .strong()
+                                .size(13.0_f32),
+                        )
+                        .fill(start_fill)
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(51, 51, 51, 140)))
+                        .corner_radius(CornerRadius::same(4))
+                        .min_size(Vec2::new(84.0_f32, 28.0_f32));
+                        if ui.add_enabled(is_ready && !is_running, start_btn).clicked() {
+                            self.engine.send(EngineCommand::Start);
+                        }
+                    });
+                });
+
+                ui.add_space(4.0_f32);
+                let hero_div = ui.allocate_space(Vec2::new(ui.available_width(), 1.0_f32)).1;
+                ui.painter()
+                    .rect_filled(hero_div, 0.0_f32, Color32::from_rgba_unmultiplied(29, 47, 78, 22));
+                ui.add_space(6.0_f32);
+
+                // Card 1: MODE
+                Frame::NONE
+                    .fill(Color32::from_rgba_unmultiplied(248, 250, 253, 230))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(212, 220, 232)))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::symmetric(12, 9))
+                    .show(ui, |ui| {
                         ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("MODE")
+                                    .size(12.0_f32)
+                                    .strong()
+                                    .color(TEXT_DARK),
+                            );
+                            ui.add_space(6.0_f32);
                             for (label, val) in [
                                 ("Speed", 0.0_f32),
                                 ("Balanced", 0.50_f32),
@@ -1457,198 +1491,308 @@ impl VoiceThingApp {
                                     changed = true;
                                 }
                             }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                Frame::NONE
+                                    .fill(Color32::from_rgb(238, 243, 250))
+                                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(211, 223, 239)))
+                                    .corner_radius(CornerRadius::same(10))
+                                    .inner_margin(Margin::symmetric(9, 2))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} · {} · ~{} ms",
+                                                self.config.quality_tier_label(),
+                                                self.config.f0_method.to_ascii_uppercase(),
+                                                self.config.estimated_latency_ms()
+                                            ))
+                                            .size(11.0_f32)
+                                            .strong()
+                                            .color(COMPANY_NAVY),
+                                        );
+                                    });
+                            });
+                        });
+
+                        ui.add_space(6.0_f32);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Speed").size(11.0_f32).color(TEXT_MUTED));
+                            let mut q_pct = (self.config.quality_balance * 100.0).round() as i32;
+                            let slider_w = (ui.available_width() - 108.0_f32).max(120.0_f32);
+                            ui.spacing_mut().slider_width = slider_w;
+                            if ui
+                                .add(egui::Slider::new(&mut q_pct, 0..=100).show_value(false))
+                                .changed()
+                            {
+                                self.config.apply_quality_balance(q_pct as f32 / 100.0);
+                                changed = true;
+                            }
+                            ui.label(RichText::new("Quality").size(11.0_f32).color(TEXT_MUTED));
+                            Frame::NONE
+                                .fill(Color32::WHITE)
+                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(203, 213, 225)))
+                                .corner_radius(CornerRadius::same(5))
+                                .inner_margin(Margin::symmetric(7, 2))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new(format!("{q_pct}%"))
+                                            .monospace()
+                                            .strong()
+                                            .size(12.0_f32)
+                                            .color(COMPANY_NAVY),
+                                    );
+                                });
+                        });
+                    });
+
+                ui.add_space(6.0_f32);
+
+                // Card 2: TUNE
+                Frame::NONE
+                    .fill(Color32::from_rgba_unmultiplied(248, 250, 253, 230))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(212, 220, 232)))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::symmetric(12, 9))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(format!(
-                                    "{} · {} · ~{} ms",
-                                    self.config.quality_tier_label(),
-                                    self.config.f0_method.to_ascii_uppercase(),
-                                    self.config.estimated_latency_ms()
-                                ))
-                                .size(11.0_f32)
-                                .strong()
-                                .color(COMPANY_NAVY),
+                                RichText::new("TUNE")
+                                    .size(12.0_f32)
+                                    .strong()
+                                    .color(TEXT_DARK),
                             );
+                            ui.add_space(4.0_f32);
+                            ui.label(RichText::new("Pitch shift").size(11.5_f32).color(TEXT_MUTED));
+
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                for preset in [12.0_f32, 0.0, -12.0] {
+                                    let lbl = if preset > 0.0 {
+                                        format!("+{}", preset as i32)
+                                    } else {
+                                        format!("{}", preset as i32)
+                                    };
+                                    let active = (self.config.pitch_shift - preset).abs() < 0.05;
+                                    if classic_small_button(ui, &lbl, active).clicked() {
+                                        self.config.pitch_shift = preset;
+                                        changed = true;
+                                    }
+                                }
+                            });
+                        });
+
+                        ui.add_space(6.0_f32);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("-24").monospace().size(10.5_f32).color(TEXT_MUTED));
+                            let slider_w = (ui.available_width() - 108.0_f32).max(120.0_f32);
+                            ui.spacing_mut().slider_width = slider_w;
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut self.config.pitch_shift, -24.0..=24.0)
+                                        .step_by(0.5)
+                                        .show_value(false),
+                                )
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                            ui.label(RichText::new("+24").monospace().size(10.5_f32).color(TEXT_MUTED));
+                            Frame::NONE
+                                .fill(Color32::WHITE)
+                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(203, 213, 225)))
+                                .corner_radius(CornerRadius::same(5))
+                                .inner_margin(Margin::symmetric(7, 2))
+                                .show(ui, |ui| {
+                                    let sign = if self.config.pitch_shift > 0.05 { "+" } else { "" };
+                                    ui.label(
+                                        RichText::new(format!("{sign}{:.1} st", self.config.pitch_shift))
+                                            .monospace()
+                                            .strong()
+                                            .size(12.0_f32)
+                                            .color(COMPANY_NAVY),
+                                    );
+                                });
                         });
                     });
-                });
-
-                ui.add_space(5.0_f32);
-
-                char_row(ui, "GAIN", |ui| {
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.allocate_ui(Vec2::new(34.0_f32, 18.0_f32), |ui| {
-                                ui.label(RichText::new("in:").color(TEXT_DARK).size(12.5_f32));
-                            });
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut self.config.input_gain, 0.0..=4.0)
-                                        .step_by(0.05),
-                                )
-                                .changed()
-                            {
-                                changed = true;
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.allocate_ui(Vec2::new(34.0_f32, 18.0_f32), |ui| {
-                                ui.label(RichText::new("out:").color(TEXT_DARK).size(12.5_f32));
-                            });
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut self.config.output_gain, 0.0..=4.0)
-                                        .step_by(0.05),
-                                )
-                                .changed()
-                            {
-                                changed = true;
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.allocate_ui(Vec2::new(34.0_f32, 18.0_f32), |ui| {
-                                ui.label(RichText::new("mon:").color(TEXT_DARK).size(12.5_f32));
-                            });
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut self.config.monitor_gain, 0.0..=4.0)
-                                        .step_by(0.05),
-                                )
-                                .changed()
-                            {
-                                changed = true;
-                            }
-                        });
-                    });
-                });
-
-                ui.add_space(5.0_f32);
-
-                char_row(ui, "TUNE", |ui| {
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut self.config.pitch_shift, -24.0..=24.0)
-                                .step_by(0.5)
-                                .suffix(" st"),
-                        )
-                        .changed()
-                    {
-                        changed = true;
-                    }
-                    for preset in [-12.0_f32, 0.0, 12.0] {
-                        let lbl = if preset > 0.0 {
-                            format!("+{}", preset as i32)
-                        } else {
-                            format!("{}", preset as i32)
-                        };
-                        let active = (self.config.pitch_shift - preset).abs() < 0.05;
-                        if classic_small_button(ui, &lbl, active).clicked() {
-                            self.config.pitch_shift = preset;
-                            changed = true;
-                        }
-                    }
-                });
 
                 ui.add_space(4.0_f32);
 
-                char_row(ui, "S.THRESH", |ui| {
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut self.config.noise_gate_db, -100.0..=0.0)
-                                .step_by(1.0)
-                                .suffix(" dB"),
+                // Collapsible Advanced Controls (Gain, Gate, A/B Test, Save/Reset)
+                ui.horizontal(|ui| {
+                    let tri_adv = paint_vector_triangle(ui, self.advanced_expanded, SECTION_HEADER);
+                    let txt_adv = ui.add(
+                        egui::Button::new(
+                            RichText::new("Advanced")
+                                .size(13.0_f32)
+                                .strong()
+                                .color(SECTION_HEADER),
                         )
-                        .changed()
-                    {
-                        changed = true;
-                    }
-                    let gate_col = if gate_open { ITEM_TITLE } else { TEXT_MUTED };
-                    ui.label(
-                        RichText::new(if gate_open { "OPEN" } else { "CLOSED" })
-                            .size(11.0_f32)
-                            .strong()
-                            .color(gate_col),
+                        .frame(false),
                     );
-                });
-
-                ui.add_space(4.0_f32);
-
-                let ab_rec = self.engine.telemetry.ab_recording.load(Ordering::Relaxed);
-                let ab_loop = self.engine.telemetry.ab_looping.load(Ordering::Relaxed);
-                let ab_dry = self.engine.telemetry.ab_dry.load(Ordering::Relaxed);
-                let ab_ms = self.engine.telemetry.ab_clip_ms.load(Ordering::Relaxed);
-
-                char_row(ui, "A/B TEST", |ui| {
-                    let rec_label = if ab_rec { "Stop Rec" } else { "Rec" };
-                    if classic_small_button(ui, rec_label, ab_rec).clicked() {
-                        if ab_rec {
-                            self.engine.send(EngineCommand::StopAbRecord);
-                        } else {
-                            self.engine.send(EngineCommand::StartAbRecord);
-                        }
+                    if tri_adv.clicked() || txt_adv.clicked() {
+                        self.advanced_expanded = !self.advanced_expanded;
                     }
-
-                    let loop_btn = classic_small_button(ui, "Loop", ab_loop);
-                    if ab_ms > 0 && loop_btn.clicked() {
-                        self.engine.send(EngineCommand::SetAbLoop(!ab_loop));
-                    }
-
-                    let ab_lbl = if ab_dry { "A: Dry" } else { "B: Voice" };
-                    if classic_small_button(ui, ab_lbl, ab_loop && !ab_dry).clicked() {
-                        self.engine.send(EngineCommand::SetAbDry(!ab_dry));
-                    }
-
+                    ui.add_space(4.0_f32);
                     ui.label(
-                        RichText::new(format!("{:.1}s", ab_ms as f32 / 1000.0))
-                            .monospace()
+                        RichText::new("Gain · Gate · A/B · Reset")
                             .size(11.0_f32)
                             .color(TEXT_MUTED),
                     );
-
-                    let save_btn = classic_small_button(ui, "Save Analysis", false)
-                        .on_hover_text("Saves analysis_raw.wav, analysis_converted.wav, and analysis_report.json to analysis/");
-                    if ab_ms > 0 && save_btn.clicked() {
-                        self.engine.send(EngineCommand::SaveAbAnalysis);
-                    }
                 });
 
-                ui.add_space(5.0_f32);
+                if self.advanced_expanded {
+                    ui.add_space(4.0_f32);
+                    Frame::NONE
+                        .fill(Color32::from_rgba_unmultiplied(248, 250, 253, 230))
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(212, 220, 232)))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::symmetric(12, 10))
+                        .show(ui, |ui| {
+                            char_row(ui, "GAIN", |ui| {
+                                ui.vertical(|ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.allocate_ui(Vec2::new(34.0_f32, 18.0_f32), |ui| {
+                                            ui.label(RichText::new("in:").color(TEXT_DARK).size(12.5_f32));
+                                        });
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut self.config.input_gain, 0.0..=4.0)
+                                                    .step_by(0.05),
+                                            )
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.allocate_ui(Vec2::new(34.0_f32, 18.0_f32), |ui| {
+                                            ui.label(RichText::new("out:").color(TEXT_DARK).size(12.5_f32));
+                                        });
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut self.config.output_gain, 0.0..=4.0)
+                                                    .step_by(0.05),
+                                            )
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.allocate_ui(Vec2::new(34.0_f32, 18.0_f32), |ui| {
+                                            ui.label(RichText::new("mon:").color(TEXT_DARK).size(12.5_f32));
+                                        });
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut self.config.monitor_gain, 0.0..=4.0)
+                                                    .step_by(0.05),
+                                            )
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                    });
+                                });
+                            });
 
-                ui.horizontal(|ui| {
-                    ui.add_space(86.0_f32);
-                    let save_btn = egui::Button::new(
-                        RichText::new("save default")
-                            .color(Color32::WHITE)
-                            .size(12.0_f32),
-                    )
-                    .fill(CFG_BTN_BG)
-                    .stroke(Stroke::new(1.5_f32, BTN_BORDER_LIGHT))
-                    .corner_radius(CornerRadius::same(4))
-                    .min_size(Vec2::new(98.0_f32, 24.0_f32));
-                    if ui.add(save_btn).clicked() {
-                        let _ = self.config.save();
-                        self.dirty_config_at = None;
-                    }
+                            ui.add_space(4.0_f32);
+                            char_row(ui, "S.THRESH", |ui| {
+                                if ui
+                                    .add(
+                                        egui::Slider::new(&mut self.config.noise_gate_db, -100.0..=0.0)
+                                            .step_by(1.0)
+                                            .suffix(" dB"),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                                let gate_col = if gate_open { ITEM_TITLE } else { TEXT_MUTED };
+                                ui.label(
+                                    RichText::new(if gate_open { "OPEN" } else { "CLOSED" })
+                                        .size(11.0_f32)
+                                        .strong()
+                                        .color(gate_col),
+                                );
+                            });
 
-                    let reset_btn = egui::Button::new(
-                        RichText::new("reset").color(Color32::WHITE).size(12.0_f32),
-                    )
-                    .fill(CFG_BTN_BG)
-                    .stroke(Stroke::new(1.5_f32, BTN_BORDER_LIGHT))
-                    .corner_radius(CornerRadius::same(4))
-                    .min_size(Vec2::new(66.0_f32, 24.0_f32));
-                    if ui.add(reset_btn).clicked() {
-                        let sel_model = self.config.selected_model.clone();
-                        let in_dev = self.config.input_device.clone();
-                        let out_dev = self.config.output_device.clone();
-                        let mon_dev = self.config.monitor_device.clone();
-                        self.config = AppConfig::default();
-                        self.config.selected_model = sel_model;
-                        self.config.input_device = in_dev;
-                        self.config.output_device = out_dev;
-                        self.config.monitor_device = mon_dev;
-                        changed = true;
-                    }
-                });
+                            ui.add_space(4.0_f32);
+                            let ab_rec = self.engine.telemetry.ab_recording.load(Ordering::Relaxed);
+                            let ab_loop = self.engine.telemetry.ab_looping.load(Ordering::Relaxed);
+                            let ab_dry = self.engine.telemetry.ab_dry.load(Ordering::Relaxed);
+                            let ab_ms = self.engine.telemetry.ab_clip_ms.load(Ordering::Relaxed);
+
+                            char_row(ui, "A/B TEST", |ui| {
+                                let rec_label = if ab_rec { "Stop Rec" } else { "Rec" };
+                                if classic_small_button(ui, rec_label, ab_rec).clicked() {
+                                    if ab_rec {
+                                        self.engine.send(EngineCommand::StopAbRecord);
+                                    } else {
+                                        self.engine.send(EngineCommand::StartAbRecord);
+                                    }
+                                }
+
+                                let loop_btn = classic_small_button(ui, "Loop", ab_loop);
+                                if ab_ms > 0 && loop_btn.clicked() {
+                                    self.engine.send(EngineCommand::SetAbLoop(!ab_loop));
+                                }
+
+                                let ab_lbl = if ab_dry { "A: Dry" } else { "B: Voice" };
+                                if classic_small_button(ui, ab_lbl, ab_loop && !ab_dry).clicked() {
+                                    self.engine.send(EngineCommand::SetAbDry(!ab_dry));
+                                }
+
+                                ui.label(
+                                    RichText::new(format!("{:.1}s", ab_ms as f32 / 1000.0))
+                                        .monospace()
+                                        .size(11.0_f32)
+                                        .color(TEXT_MUTED),
+                                );
+
+                                let save_btn = classic_small_button(ui, "Save Analysis", false)
+                                    .on_hover_text("Saves analysis_raw.wav, analysis_converted.wav, and analysis_report.json to analysis/");
+                                if ab_ms > 0 && save_btn.clicked() {
+                                    self.engine.send(EngineCommand::SaveAbAnalysis);
+                                }
+                            });
+
+                            ui.add_space(5.0_f32);
+                            ui.horizontal(|ui| {
+                                ui.add_space(86.0_f32);
+                                let save_btn = egui::Button::new(
+                                    RichText::new("save default")
+                                        .color(Color32::WHITE)
+                                        .size(12.0_f32),
+                                )
+                                .fill(CFG_BTN_BG)
+                                .stroke(Stroke::new(1.5_f32, BTN_BORDER_LIGHT))
+                                .corner_radius(CornerRadius::same(4))
+                                .min_size(Vec2::new(98.0_f32, 24.0_f32));
+                                if ui.add(save_btn).clicked() {
+                                    let _ = self.config.save();
+                                    self.dirty_config_at = None;
+                                }
+
+                                let reset_btn = egui::Button::new(
+                                    RichText::new("reset").color(Color32::WHITE).size(12.0_f32),
+                                )
+                                .fill(CFG_BTN_BG)
+                                .stroke(Stroke::new(1.5_f32, BTN_BORDER_LIGHT))
+                                .corner_radius(CornerRadius::same(4))
+                                .min_size(Vec2::new(66.0_f32, 24.0_f32));
+                                if ui.add(reset_btn).clicked() {
+                                    let sel_model = self.config.selected_model.clone();
+                                    let in_dev = self.config.input_device.clone();
+                                    let out_dev = self.config.output_device.clone();
+                                    let mon_dev = self.config.monitor_device.clone();
+                                    self.config = AppConfig::default();
+                                    self.config.selected_model = sel_model;
+                                    self.config.input_device = in_dev;
+                                    self.config.output_device = out_dev;
+                                    self.config.monitor_device = mon_dev;
+                                    changed = true;
+                                }
+                            });
+                        });
+                }
             });
 
             if changed {

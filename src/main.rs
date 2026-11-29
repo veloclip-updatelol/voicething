@@ -1473,10 +1473,10 @@ fn main() {
         win_sys::attach_parent_console();
         let repo = AppConfig::load().update_repo;
         match updater::check_latest_release(&repo) {
-            updater::UpdateStatus::UpToDate(tag) => {
+            updater::UpdateStatus::UpToDate { latest_tag: tag, .. } => {
                 println!("UPDATE_CHECK repo={repo} status=UpToDate tag={tag}");
             }
-            updater::UpdateStatus::NoReleases => {
+            updater::UpdateStatus::NoReleases { .. } => {
                 println!("UPDATE_CHECK repo={repo} status=NoReleases");
             }
             updater::UpdateStatus::Available(rel) => {

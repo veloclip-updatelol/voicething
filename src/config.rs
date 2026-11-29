@@ -17,7 +17,7 @@ impl KeybindSpec {
     }
 }
 
-pub const DEFAULT_UPDATE_REPO: &str = "veloclip-updatelol/voicething";
+pub const DEFAULT_UPDATE_REPO: &str = velo_update_engine::VOICETHING_GITHUB_REPO;
 
 fn default_true() -> bool {
     true

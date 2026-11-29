@@ -1,6 +1,6 @@
 [package]
 name = "voicething-studio"
-version = "5.1.2"
+version = "5.2.0"
 edition = "2021"
 description = "Studio-quality low-latency pure-Rust neural voice changer (Decoupled Ultra-Context Studio HQ + VTSP v5 + FP16 + RMVPE/SwiftF0)"
 
@@ -23,6 +23,7 @@ rfd = "0.15"
 hound = "3.5"
 nnnoiseless = "0.5"
 flate2 = "1"
+velo-update-engine = { path = "../../velo-update-engine" }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.60", features = [
